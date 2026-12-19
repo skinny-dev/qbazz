@@ -91,11 +91,11 @@ export function createMockupsService(ctx) {
     if (settings.client) return settings.client;
     const headers = { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' };
     return {
-      async run(inputs) {
+      async run(inputs, { model = 'product-to-model' } = {}) {
         const res = await fetch(`${settings.baseUrl}/run`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ model_name: 'product-to-model', inputs }),
+          body: JSON.stringify({ model_name: model, inputs }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) throw new Error(data.error || `fashn.ai run failed (${res.status})`);
@@ -192,10 +192,21 @@ export function createMockupsService(ctx) {
    * Hands one photo to the provider and records the job. Credits are checked for the full `count` before the API is
    * called and spent only for images actually delivered. Returns the job while it is still "processing".
    */
-  async function submit({ image, prompt = null, count = 1, accountId, storeId = null, productId = null }) {
+  /** Which part of the body a garment covers, from the category it is filed under (the try-on needs to know). */
+  async function garmentKind(categoryId) {
+    if (!categoryId) return 'auto';
+    try {
+      const category = await services.catalog.getCategory(categoryId);
+      const group = category?.parentId ? await services.catalog.getCategory(category.parentId) : category;
+      return { 'upper-body': 'tops', 'lower-body': 'bottoms', 'one-piece': 'one-pieces' }[group?.slug] || 'auto';
+    } catch { return 'auto'; }
+  }
+
+  async function submit({ image, prompt = null, count = 1, accountId, storeId = null, productId = null, mannequinId = null, categoryId = null }) {
     if (!enabled) throw new ConflictError('err.mockup_unavailable');
     if (!image) throw new ConflictError('err.mockup_needs_photo');
     const n = Math.min(4, Math.max(1, Math.round(count)));
+    if (mannequinId && !services.mannequins.get(mannequinId)) throw ValidationError.of('mannequinId', 'validation.invalid', { field: 'Mannequin' });
     await services.subscriptions.checkLimit(accountId, 'aiCredits', n);
 
     // One at a time per shop: a second tap (or a second device) while a photo is being made must not pay twice.
@@ -212,12 +223,23 @@ export function createMockupsService(ctx) {
       sourceImage: image,
       prompt: prompt || DEFAULT_MOCKUP_PROMPT,
       requested: n,
+      mannequinId: mannequinId || null,
       results: [],
       fashnJobId: null,
       error: null,
     });
     try {
-      const fashnJobId = await client().run({ product_image: await sourceFor(image), prompt: job.prompt, num_images: n });
+      let fashnJobId;
+      if (mannequinId) {
+        // the garment goes on one of our mannequins: its own picture is the base, the seller's photo is the garment
+        const base = await services.mannequins.read(mannequinId);
+        fashnJobId = await client().run({
+          model_image: asData('image/jpeg', base), garment_image: await sourceFor(image), category: await garmentKind(categoryId),
+          garment_photo_type: 'auto', num_samples: n,
+        }, { model: 'tryon-v1.6' });
+      } else {
+        fashnJobId = await client().run({ product_image: await sourceFor(image), prompt: job.prompt, num_images: n });
+      }
       return await jobs.update(job.id, { fashnJobId });
     } catch (err) {
       return fail(job, err);
@@ -287,15 +309,16 @@ export function createMockupsService(ctx) {
       accountId: parent.ownerAccountId,
       storeId: product.storeId,
       productId,
+      categoryId: product.categoryId || null,
     };
   }
 
-  async function generateForProduct(productId, { prompt = null, count = 1, image = null, actorAccountId = null } = {}) {
-    return generateFromImage({ ...(await productInputs(productId, { prompt, image, actorAccountId })), count, actorAccountId });
+  async function generateForProduct(productId, { prompt = null, count = 1, image = null, mannequinId = null, actorAccountId = null } = {}) {
+    return generateFromImage({ ...(await productInputs(productId, { prompt, image, actorAccountId })), count, mannequinId, actorAccountId });
   }
 
-  async function startForProduct(productId, { prompt = null, count = 1, image = null, actorAccountId = null } = {}) {
-    return start({ ...(await productInputs(productId, { prompt, image, actorAccountId })), count, actorAccountId });
+  async function startForProduct(productId, { prompt = null, count = 1, image = null, mannequinId = null, actorAccountId = null } = {}) {
+    return start({ ...(await productInputs(productId, { prompt, image, actorAccountId })), count, mannequinId, actorAccountId });
   }
 
   const custom = async () => {

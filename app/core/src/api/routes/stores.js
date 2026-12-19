@@ -197,6 +197,8 @@ export function registerStoreRoutes(root, core) {
       // no prompt written: the one the platform keeps for this shop's category
       prompt: ctx.body?.prompt || await services.mockups.defaultPromptFor(ctx.body?.categoryId || record.categoryIds?.[0] || null),
       count: ctx.body?.count || 1,
+      mannequinId: ctx.body?.mannequinId || null,
+      categoryId: ctx.body?.categoryId || record.categoryIds?.[0] || null,
       accountId: record.ownerAccountId,
       storeId: record.id,
       actorAccountId: account.id,
@@ -246,9 +248,18 @@ export function registerStoreRoutes(root, core) {
       prompt: ctx.body?.prompt || null,
       count: ctx.body?.count || 1,
       image: ctx.body?.image || null,
+      mannequinId: ctx.body?.mannequinId || null,
       actorAccountId: account.id,
     });
     return status(201, { mockup });
+  });
+
+  /** Qbazz's mannequins a garment can be put on. */
+  router.get('/:id/mannequins', async (ctx) => {
+    const account = requireAuth(ctx);
+    const record = await services.stores.resolve(ctx.params.id);
+    await services.stores.assertCan(record.id, account.id, 'products.manage');
+    return { items: services.mannequins.list() };
   });
 
   /** A job as it stands now - the page asks again until it is completed or failed. */

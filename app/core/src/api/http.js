@@ -57,6 +57,12 @@ export function createHttpApi(core) {
     }
 
     if (req.method === 'GET' && url.pathname === '/media/tg') return proxyTelegramFile(res, url, config, log);
+    if (req.method === 'GET' && url.pathname.startsWith('/media/m/')) {
+      const bytes = await core.services.mannequins.read(url.pathname.slice('/media/m/'.length));
+      if (!bytes) return send(res, 404, { error: { code: 'not_found', message: 'No such media' } });
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': bytes.length, 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' });
+      return res.end(bytes);
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/media/u/')) {
       const name = url.pathname.slice('/media/u/'.length);
       return name.endsWith('.mp4') ? serveVideo(req, res, name, core) : serveUpload(res, name, core);

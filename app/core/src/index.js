@@ -16,6 +16,7 @@ import { createGatewayService } from './services/gateway.js';
 import { createContentService } from './services/content.js';
 import { createUploadsService } from './services/uploads.js';
 import { createVideosService } from './services/videos.js';
+import { createMannequinsService } from './services/mannequins.js';
 import { createTelegramService } from './services/telegram.js';
 import { createStoresService } from './services/stores.js';
 import { createCatalogService } from './services/catalog.js';
@@ -90,6 +91,7 @@ export async function createCore({ env = process.env, config: overrides = {}, st
   ctx.services.comments = createCommentsService(ctx);
   ctx.services.uploads = createUploadsService(ctx);
   ctx.services.videos = createVideosService(ctx);
+  ctx.services.mannequins = createMannequinsService(ctx);
   ctx.services.notifications = createNotificationsService(ctx);
   ctx.services.analytics = createAnalyticsService(ctx);
   ctx.services.admin = createAdminService(ctx);
