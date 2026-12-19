@@ -198,6 +198,7 @@ export function registerStoreRoutes(root, core) {
       prompt: ctx.body?.prompt || await services.mockups.defaultPromptFor(ctx.body?.categoryId || record.categoryIds?.[0] || null),
       count: ctx.body?.count || 1,
       mannequinId: ctx.body?.mannequinId || null,
+      mannequin: ctx.body?.mannequin || null,
       categoryId: ctx.body?.categoryId || record.categoryIds?.[0] || null,
       accountId: record.ownerAccountId,
       storeId: record.id,
@@ -249,6 +250,7 @@ export function registerStoreRoutes(root, core) {
       count: ctx.body?.count || 1,
       image: ctx.body?.image || null,
       mannequinId: ctx.body?.mannequinId || null,
+      mannequin: ctx.body?.mannequin || null,
       actorAccountId: account.id,
     });
     return status(201, { mockup });

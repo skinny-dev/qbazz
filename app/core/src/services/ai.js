@@ -457,8 +457,44 @@ export function createAiService(ctx) {
     return JSON.parse(out);
   }
 
+  /**
+   * Looks at a product (its photo, title, words and category) and, optionally, the seller's note, and says what kind of
+   * mannequin it should be shown on: who it is for, which builds would show it well, and a finish if the note asks for one.
+   * Never spends a credit and never fails the caller: with no AI (or a failed call) it returns null and the offline reader decides.
+   */
+  async function chooseMannequin({ title = '', description = '', tags = [], categoryName = '', photo = null, note = '' }) {
+    if (provider === 'template') return null;
+    const text = [
+      `Product: ${title}`, description ? `Description: ${String(description).slice(0, 600)}` : null,
+      tags?.length ? `Tags: ${tags.slice(0, 10).join(', ')}` : null, categoryName ? `Category: ${categoryName}` : null,
+      note ? `The seller's note about the mannequin (follow it): ${note}` : null,
+    ].filter(Boolean).join('\n');
+    try {
+      const raw = await withRetry(() => callStructured({
+        system: [
+          'You choose the shop mannequin a garment is photographed on, for an online clothing shop.',
+          'Decide from the garment (look at the photo): who it is cut for (female or male), and which mannequin builds show it well.',
+          'Builds: skinny (very slim), medium (average), curvy (hourglass for women, muscular for men), plus (plus size).',
+          'A garment sold as one size, a loose or oversized cut: medium. A garment clearly made for larger sizes: plus. Fitted or sexy: curvy. Sportswear: curvy or medium.',
+          'Give 2 or 3 builds, best first, so several pictures can look different. Finish: "any" unless the seller\'s note asks for black, gold, beige, gray or white.',
+          'The seller\'s note wins over your own reading.',
+        ].join(' '),
+        text, photo, schema: MANNEQUIN_SCHEMA, geminiSchema: GEMINI_MANNEQUIN_SCHEMA, name: 'mannequin_choice', maxTokens: 400,
+      }));
+      return {
+        gender: raw.gender === 'm' ? 'm' : 'f',
+        bodies: [...new Set((raw.builds || []).map((b) => ({ skinny: 'skinny', medium: 'medium', curvy: 'sexy', plus: 'fat' }[b])).filter(Boolean))],
+        finish: ['black', 'gold', 'beige', 'gray', 'white'].includes(raw.finish) ? raw.finish : null,
+        provider,
+      };
+    } catch (err) {
+      log.warn(`mannequin choice by AI failed (${err.message}); using the offline reader`);
+      return null;
+    }
+  }
+
   return {
-    optimizeListing, generateListing, extractProductFromPost, extractProductManually, provider,
+    optimizeListing, generateListing, extractProductFromPost, extractProductManually, chooseMannequin, provider,
     get enabled() { return provider === 'anthropic' || provider === 'openai' || provider === 'gemini'; },
   };
 }
@@ -580,6 +616,18 @@ const SEO_SCHEMA = {
   additionalProperties: false,
 };
 const GEMINI_SEO_SCHEMA = toGeminiSchema(SEO_SCHEMA);
+
+const MANNEQUIN_SCHEMA = {
+  type: 'object',
+  properties: {
+    gender: { type: 'string', enum: ['f', 'm'], description: 'Who the garment is cut for.' },
+    builds: { type: 'array', items: { type: 'string', enum: ['skinny', 'medium', 'curvy', 'plus'] }, description: '2-3 mannequin builds, best first.' },
+    finish: { type: 'string', enum: ['any', 'white', 'black', 'gold', 'beige', 'gray'], description: 'The mannequin finish; "any" unless asked for.' },
+  },
+  required: ['gender', 'builds', 'finish'],
+  additionalProperties: false,
+};
+const GEMINI_MANNEQUIN_SCHEMA = toGeminiSchema(MANNEQUIN_SCHEMA);
 
 const clip = (text, max) => {
   const value = String(text ?? '').trim().replace(/\s+/g, ' ');
