@@ -5,6 +5,7 @@ import { ConflictError, ValidationError } from '../errors.js';
 import { newId } from '../util/ids.js';
 import { randomToken } from '../util/crypto.js';
 import { telegramFetch } from '../util/telegramFetch.js';
+import { isTelegramPhoto, parsePage } from '../util/telegramPublic.js';
 
 const MAX_BYTES = 1_500_000; // after decoding; the web client resizes well below this
 
@@ -123,6 +124,27 @@ export function createUploadsService(ctx) {
 
   const localizeAll = (accountId, urls, fileIds = []) => Promise.all((urls || []).map((u, i) => localize(accountId, u, fileIds?.[i] || null)));
 
+  /**
+   * The last resort for a picture whose link died and which has no file id left: the product's post is still on the
+   * channel's public page, with its photos. They are read from there, in order, and kept.
+   */
+  async function fromChannelPost(product, store, ownerId) {
+    const link = product.channelLink;
+    const username = store?.channels?.telegram?.username;
+    const ids = (link?.messageIds?.length ? link.messageIds : [link?.messageId]).map(Number).filter(Boolean);
+    if (!username || !ids.length) return [];
+    const get = config.channelImport?.fetch || telegramFetch(config.telegram?.webProxy || config.telegram?.proxy);
+    const res = await get(`https://t.me/s/${username}?before=${Math.max(...ids) + 1}`, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; Qbazz/1.0)' }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) return [];
+    const photos = parsePage(await res.text(), username).posts.filter((p) => ids.includes(p.id)).flatMap((p) => p.photos).filter(isTelegramPhoto);
+    const kept = [];
+    for (const url of photos.slice(0, 10)) {
+      const pic = await get(url, { signal: AbortSignal.timeout(30_000) });
+      if (pic.ok) kept.push((await saveImage(ownerId, Buffer.from(await pic.arrayBuffer()).toString('base64'), { maxBytes: 10_000_000 })).url);
+    }
+    return kept;
+  }
+
   /** Pictures saved as Telegram links before this: fetch them again and keep them. Safe to run at every start. */
   async function repairTelegramMedia() {
     let fixed = 0;
@@ -130,9 +152,15 @@ export function createUploadsService(ctx) {
     const products = db.collection(COLLECTIONS.products);
     const stores = db.collection(COLLECTIONS.stores);
     for (const p of await products.find({ where: (r) => (r.images || []).some(telegramPathOf) })) {
-      const owner = (await stores.get(p.storeId))?.ownerAccountId;
+      const store = await stores.get(p.storeId);
+      const owner = store?.ownerAccountId;
       if (!owner) continue;
-      const images = await localizeAll(owner, p.images, p.telegramFileIds);
+      let images = await localizeAll(owner, p.images, p.telegramFileIds);
+      if (images.some(telegramPathOf)) {
+        const found = await fromChannelPost(p, store, owner).catch((err) => { ctx.log?.warn?.(`post photos of ${p.id} not read: ${err.message}`); return []; });
+        // only the dead ones are replaced, by position
+        if (found.length) images = images.map((u, i) => (telegramPathOf(u) ? found[i] || u : u));
+      }
       images.forEach((u, i) => { if (telegramPathOf(u)) lost += 1; else if (u !== p.images[i]) fixed += 1; });
       if (images.some((u, i) => u !== p.images[i])) await products.update(p.id, { images });
     }
