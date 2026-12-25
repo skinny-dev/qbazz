@@ -57,7 +57,7 @@ export function createTopupsService(ctx) {
       amountMinor: amount,
       currency: 'IRT',
       reference: data.reference || null,
-      imageUrl: data.imageUrl || null,
+      imageUrl: data.imageUrl ? await services.uploads.localize(accountId, data.imageUrl, data.telegramFileId) : null,
       telegramFileId: data.telegramFileId || null,
       note: data.note || null,
       planId: plan?.id || null,

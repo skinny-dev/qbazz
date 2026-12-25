@@ -71,7 +71,7 @@ export function createChannelsService(ctx) {
     // Fill in what's blank, from the channel — a logo and a description the
     // seller was never asked for beat none at all. Anything already set stays.
     const fillIn = {};
-    if (data.logoUrl && !record.logoUrl) fillIn.logoUrl = data.logoUrl;
+    if (data.logoUrl && !record.logoUrl) fillIn.logoUrl = await services.uploads.localize(record.ownerAccountId, data.logoUrl);
     // Onboarding writes a one-line placeholder ("Name — Category"); the channel's own bio beats it.
     const placeholder = !record.description || record.description === record.name || record.description.startsWith(`${record.name} — `);
     if (data.description && placeholder) fillIn.description = data.description;

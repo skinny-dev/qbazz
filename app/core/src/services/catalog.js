@@ -317,6 +317,9 @@ export function createCatalogService(ctx) {
       throw ValidationError.of('compareAtPrice', 'err.compare_price');
     }
 
+    // a Telegram link dies within the hour: keep the picture itself
+    if (data.images?.length) data.images = await services.uploads.localizeAll(parent.ownerAccountId, data.images, data.telegramFileIds);
+
     const slug = await uniqueSlug(input.slug || data.title, async (c) => Boolean(await products.findOne({ storeId: parent.id, slug: c })));
     if (data.videoUrl) Object.assign(data, await videoFields(data.videoUrl));
     const record = await products.insert({
@@ -382,6 +385,7 @@ export function createCatalogService(ctx) {
       const known = new Map((current.images || []).map((src, i) => [src, current.telegramFileIds?.[i] || null]));
       const ids = data.images.map((src) => known.get(src) || null);
       data.telegramFileIds = ids.every(Boolean) ? ids : [];
+      data.images = await services.uploads.localizeAll((await stores.get(current.storeId)).ownerAccountId, data.images, ids);
     }
     const updated = await products.update(productId, data);
     if (data.categoryId) await filedUnderStore(await stores.get(current.storeId), data.categoryId);

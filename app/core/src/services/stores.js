@@ -36,6 +36,7 @@ export function createStoresService(ctx) {
     // and generated listings are written in.
     const owner = await db.collection(COLLECTIONS.accounts).get(ownerAccountId);
     const locale = effectiveLocale(owner, config.platform.defaultLocale);
+    for (const f of ['logoUrl', 'bannerUrl']) if (data[f]) data[f] = await services.uploads.localize(ownerAccountId, data[f]);
     const record = await stores.insert({
       id: newId('str'),
       slug,
@@ -106,6 +107,7 @@ export function createStoresService(ctx) {
     const data = validate(patch, storeSchema, { partial: true });
     // An empty string is how a picture is taken away; the validator treats it as "not given".
     for (const field of ['logoUrl', 'bannerUrl']) if (patch[field] === '') data[field] = '';
+    for (const field of ['logoUrl', 'bannerUrl']) if (data[field]) data[field] = await services.uploads.localize(current.ownerAccountId, data[field]);
 
     if (patch.slug && patch.slug !== current.slug) {
       // The owner's own handle: it is part of every link they share, so keep it plain and typeable.

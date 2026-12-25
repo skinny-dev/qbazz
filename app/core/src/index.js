@@ -115,6 +115,10 @@ export async function createCore({ env = process.env, config: overrides = {}, st
   } catch (err) {
     log.warn(`image address check skipped: ${err.message}`);
   }
+  // in the background: pictures kept as short-lived Telegram links are fetched again and stored here
+  ctx.services.uploads.repairTelegramMedia()
+    .then((r) => { if (r.fixed || r.lost) log.info(`telegram pictures: ${r.fixed} kept, ${r.lost} could not be fetched`); })
+    .catch((err) => log.warn(`telegram picture repair skipped: ${err.message}`));
   await bootstrapAdmins(ctx);
   try {
     const healed = await ctx.services.accounts.reconcilePhones();

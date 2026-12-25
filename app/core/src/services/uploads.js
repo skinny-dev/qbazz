@@ -4,8 +4,19 @@ import { COLLECTIONS } from '../models/schemas.js';
 import { ConflictError, ValidationError } from '../errors.js';
 import { newId } from '../util/ids.js';
 import { randomToken } from '../util/crypto.js';
+import { telegramFetch } from '../util/telegramFetch.js';
 
 const MAX_BYTES = 1_500_000; // after decoding; the web client resizes well below this
+
+/**
+ * A Telegram file link, raw (it holds the bot token) or in its public /media/tg form. Telegram only promises such a
+ * link for about an hour, so a picture stored as one goes blank soon after - it has to be kept here instead.
+ */
+const TG_PATH = /(?:api\.telegram\.org\/file\/bot[^/\s]+\/|\/media\/tg\?p=)([^\s&#]+)/;
+export const telegramPathOf = (url) => {
+  const m = TG_PATH.exec(String(url || ''));
+  return m ? decodeURIComponent(m[1]) : null;
+};
 
 /** What the file really is, from its first bytes — never from what the client says it is. */
 function sniff(buffer) {
@@ -75,5 +86,67 @@ export function createUploadsService(ctx) {
     return changed;
   }
 
-  return { saveImage, read, rebase };
+  const tg = () => {
+    const t = config.telegram || {};
+    return { token: t.botToken, base: String(t.apiBase || 'https://api.telegram.org').replace(/\/+$/, ''), fetch: config.uploads.fetch || telegramFetch(t.proxy) };
+  };
+
+  async function download(filePath) {
+    const { token, base, fetch: get } = tg();
+    if (!token || !/^[\w\-./]+$/.test(filePath) || filePath.includes('..')) return null;
+    const res = await get(`${base}/file/bot${token}/${filePath}`, { signal: AbortSignal.timeout(30_000) });
+    return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+  }
+
+  /**
+   * `url` as something that lasts: a Telegram link is downloaded now and kept here. `fileId` (which never expires)
+   * is used when the link is already dead. Anything else, and anything that cannot be fetched, is returned unchanged.
+   */
+  async function localize(accountId, url, fileId = null) {
+    const filePath = telegramPathOf(url);
+    if (!filePath) return url;
+    try {
+      let bytes = await download(filePath);
+      const { token, base, fetch: get } = tg();
+      if (!bytes && fileId && token) {
+        const res = await get(`${base}/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, { signal: AbortSignal.timeout(30_000) });
+        const found = await res.json().catch(() => null);
+        if (found?.ok) bytes = await download(found.result.file_path);
+      }
+      if (!bytes) return url;
+      return (await saveImage(accountId, bytes.toString('base64'), { maxBytes: 10_000_000 })).url;
+    } catch (err) {
+      ctx.log?.warn?.(`telegram picture not kept: ${err.message}`);
+      return url;
+    }
+  }
+
+  const localizeAll = (accountId, urls, fileIds = []) => Promise.all((urls || []).map((u, i) => localize(accountId, u, fileIds?.[i] || null)));
+
+  /** Pictures saved as Telegram links before this: fetch them again and keep them. Safe to run at every start. */
+  async function repairTelegramMedia() {
+    let fixed = 0;
+    let lost = 0;
+    const products = db.collection(COLLECTIONS.products);
+    const stores = db.collection(COLLECTIONS.stores);
+    for (const p of await products.find({ where: (r) => (r.images || []).some(telegramPathOf) })) {
+      const owner = (await stores.get(p.storeId))?.ownerAccountId;
+      if (!owner) continue;
+      const images = await localizeAll(owner, p.images, p.telegramFileIds);
+      images.forEach((u, i) => { if (telegramPathOf(u)) lost += 1; else if (u !== p.images[i]) fixed += 1; });
+      if (images.some((u, i) => u !== p.images[i])) await products.update(p.id, { images });
+    }
+    for (const s of await stores.find({ where: (r) => telegramPathOf(r.logoUrl) || telegramPathOf(r.bannerUrl) })) {
+      const patch = {};
+      for (const f of ['logoUrl', 'bannerUrl']) {
+        if (!telegramPathOf(s[f])) continue;
+        const next = await localize(s.ownerAccountId, s[f]);
+        if (next !== s[f]) { patch[f] = next; fixed += 1; } else lost += 1;
+      }
+      if (Object.keys(patch).length) await stores.update(s.id, patch);
+    }
+    return { fixed, lost };
+  }
+
+  return { saveImage, read, rebase, localize, localizeAll, repairTelegramMedia };
 }
