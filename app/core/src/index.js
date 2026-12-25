@@ -116,9 +116,12 @@ export async function createCore({ env = process.env, config: overrides = {}, st
     log.warn(`image address check skipped: ${err.message}`);
   }
   // in the background: pictures kept as short-lived Telegram links are fetched again and stored here
-  ctx.services.uploads.repairTelegramMedia()
+  // tried again later: right after a start the proxy that reads the public channel pages may not be up yet
+  const repair = () => ctx.services.uploads.repairTelegramMedia()
     .then((r) => { if (r.fixed || r.lost) log.info(`telegram pictures: ${r.fixed} kept, ${r.lost} could not be fetched`); })
     .catch((err) => log.warn(`telegram picture repair skipped: ${err.message}`));
+  repair();
+  for (const ms of [90_000, 600_000]) setTimeout(repair, ms).unref?.();
   await bootstrapAdmins(ctx);
   try {
     const healed = await ctx.services.accounts.reconcilePhones();
