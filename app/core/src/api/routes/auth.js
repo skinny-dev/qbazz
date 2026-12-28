@@ -43,12 +43,20 @@ export function registerAuthRoutes(root, core) {
     return services.accounts.issueLinkCode(account.id, { meta: { channel: ctx.channel } });
   });
 
-  /** Redeemed by the *other* surface, which supplies its own channel identity. */
-  router.post('/link/redeem', async ({ body }) => services.accounts.redeemLinkCode(body.code, {
-    channel: body.channel,
-    externalId: body.externalId,
-    profile: body.profile || {},
-  }));
+  /**
+   * Redeemed by the *other* surface, which supplies its own channel identity. Trusted callers only: the identity is taken
+   * from the request, so an open door here would let anyone claim another person's phone number or Telegram account.
+   */
+  router.post('/link/redeem', async ({ body, auth }) => {
+    if (!auth?.service) throw new ForbiddenError('err.forbidden');
+    return services.accounts.redeemLinkCode(body.code, { channel: body.channel, externalId: body.externalId, profile: body.profile || {} });
+  });
+
+  /** A signed-in person types the code the bot showed them: that Telegram account joins the one they are signed in to. */
+  router.post('/link/claim', async (ctx) => {
+    const account = requireAuth(ctx);
+    return services.accounts.claimBotAccount(account.id, ctx.body.code);
+  });
 
   /**
    * Telegram says this phone number belongs to this person (they shared their own contact).

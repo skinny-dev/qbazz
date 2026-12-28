@@ -230,6 +230,25 @@ export function createAccountsService(ctx) {
   }
 
   /**
+   * The web side of the bot's /link. Only an account that exists through Telegram alone can be taken in this way: a code
+   * must never fold somebody's phone or email account into another person's.
+   */
+  async function claimBotAccount(accountId, code) {
+    const record = await linkCodes.findOne({ code: String(code || '').toUpperCase().trim(), purpose: 'link_account' });
+    if (!record) throw new NotFoundError('Link code');
+    if (record.usedAt) throw new ConflictError('err.link_used');
+    if (new Date(record.expiresAt) < new Date()) throw new ConflictError('err.link_expired');
+    if (record.accountId !== accountId) {
+      const theirs = await identities.find({ where: { accountId: record.accountId } });
+      if (!theirs.length || theirs.some((identity) => identity.channel !== 'telegram')) throw new ConflictError('err.link_not_bot');
+      await mergeAccounts(accountId, record.accountId);
+    }
+    await linkCodes.update(record.id, { usedAt: new Date().toISOString(), redeemedBy: `account:${accountId}` });
+    await events.emit('identity.linked', { accountId, channel: 'telegram', firstTouch: false });
+    return { account: present(await accounts.get(accountId)) };
+  }
+
+  /**
    * Folds `sourceId` into `targetId`: identities, memberships, carts and orders
    * are repointed, then the source is tombstoned. Called during link redemption
    * when both surfaces had already minted an account for the same human.
@@ -545,7 +564,7 @@ export function createAccountsService(ctx) {
     findByIdentity,
     issueLinkCode,
     currentLinkCode,
-    redeemLinkCode,
+    redeemLinkCode, claimBotAccount,
     mergeAccounts,
     createSession,
     authenticate,

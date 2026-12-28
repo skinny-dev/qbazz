@@ -183,6 +183,7 @@ export const en = {
   'err.email_taken': 'An account with that email already exists',
   'err.link_used': 'That code has already been used',
   'err.link_expired': 'That code has expired',
+  'err.link_not_bot': 'This code cannot connect a Telegram account here. Sign in with your phone number instead.',
   'err.handoff_expired': 'This link has expired — request a new one',
   'err.password_short': 'Password must be at least 8 characters',
   'err.otp_cooldown': 'A code was already sent — wait {retryInSec}s before asking for another',
