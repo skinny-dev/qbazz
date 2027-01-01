@@ -6,16 +6,17 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates tar ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 
-# sing-box: the small proxy client that carries Telegram through your VPN subscription. Optional - without it the
-# image still builds, and QBAZZ_PROXY_SUBSCRIPTION just cannot be used.
+# sing-box: the small proxy client that carries Telegram through your VPN subscription. A fixed version from its release
+# address (asking GitHub's API for "latest" is rate limited, and a failed answer used to ship an image without it). If it
+# cannot be downloaded the build fails, so the version already running stays up.
 ARG TARGETARCH=amd64
+ARG SINGBOX=1.14.13
 RUN set -e; \
-    URL="$(curl -fsS -m 30 https://api.github.com/repos/SagerNet/sing-box/releases/latest | grep -oE "https://[^\"]+linux-${TARGETARCH}\.tar\.gz" | head -1 || true)"; \
-    if [ -n "$URL" ]; then \
-      curl -fsSL -m 180 "$URL" -o /tmp/sb.tgz && tar -xzf /tmp/sb.tgz -C /tmp \
-      && install "$(find /tmp -name sing-box -type f | head -1)" /usr/local/bin/sing-box; \
-      rm -rf /tmp/sb.tgz /tmp/sing-box*; \
-    else echo "NOTE: sing-box could not be downloaded; the Telegram proxy will not be available."; fi
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -m 300 "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX}/sing-box-${SINGBOX}-linux-${TARGETARCH}.tar.gz" -o /tmp/sb.tgz; \
+    tar -xzf /tmp/sb.tgz -C /tmp; \
+    install "$(find /tmp -name sing-box -type f | head -1)" /usr/local/bin/sing-box; \
+    rm -rf /tmp/sb.tgz /tmp/sing-box*; \
+    sing-box version
 
 WORKDIR /app
 COPY app/ /app/
