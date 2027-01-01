@@ -51,7 +51,10 @@ const AVAILABILITY = /(نا\s*موجود|تمام\s*(شد|شده)|تموم\s*ش�
  */
 export function readPost(text, { boiler = new Set(), hasPhoto = true } = {}) {
   const all = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
-  const kept = all.filter((l) => !boiler.has(key(l)) && !SEPARATOR.test(l));
+  const kept = all.filter((l) => !SEPARATOR.test(l));
+  // lines most posts share are left out of the name and the description - but not out of the price and the facts:
+  // a channel selling one model in several prints repeats those in every post
+  const own = (l) => !boiler.has(key(l));
   // a stock note ("❌ناموجود❌", "شارژ شد") is a note about the product, not its name
   const isNote = (l) => AVAILABILITY.test(arabicLetters(tidy(l))) && tidy(l).length <= 32;
   const notes = kept.filter(isNote);
@@ -61,7 +64,6 @@ export function readPost(text, { boiler = new Set(), hasPhoto = true } = {}) {
   const none = (reason) => ({ usable: false, reason });
   if (!hasPhoto) return none('no_photo');
   if (!lines.length) return none('empty');
-  if (notes.length && lines.length <= 1) return none('availability_note');
 
   const hashtags = [...String(text).matchAll(/#([^\s#]+)/g)].map((m) => m[1].replace(/_/g, ' ')).slice(0, 5);
   const content = lines.filter((l) => !/^(?:#[^\s#]+\s*)+$/.test(l) && !CONTACT.test(l) && !PHONE.test(toLatin(l).replace(/[\s-]/g, '')));
@@ -69,11 +71,14 @@ export function readPost(text, { boiler = new Set(), hasPhoto = true } = {}) {
   let price = null;
   let compareAtPrice = null;
   const priceLines = new Set();
-  for (const line of content) {
+  // a post's own price wins over one every post carries
+  for (const line of [...content.filter(own), ...content.filter((l) => !own(l))]) {
     const plain = arabicLetters(line);
     if (!/(قیمت|تومان|تومن|هزار|میلیون|ریال)/.test(plain)) continue;
-    const amount = amountIn(line);
+    let amount = amountIn(line);
     if (amount == null) continue;
+    // "قیمت ۱۲۹۵" is how sellers write 1,295,000: a bare four-digit price with no unit counts in thousands
+    if (amount < 10_000 && !/(تومان|تومن|ریال|هزار|میلیون)/.test(plain) && !/\d[\/٬,،.]\d{3}/.test(toLatin(line))) amount *= 1000;
     if (/(قبل|اصلی|بدون\s*تخفیف|حراج\s*نشده)/.test(plain)) compareAtPrice = compareAtPrice ?? amount;
     else if (price == null || /(حال\s*حاضر|فعلی|جدید|با\s*تخفیف)/.test(plain)) price = amount;
     priceLines.add(line);
@@ -83,28 +88,38 @@ export function readPost(text, { boiler = new Set(), hasPhoto = true } = {}) {
 
   // The name: the first line that says what it is. A model code ("کد ۴۳۷ بامبر چرم") keeps the code at the end.
   const isFact = (l) => /^[^:：]{1,24}[:：]\s*\S/.test(tidy(l)) && !/کد\s*[\d۰-۹٠-٩]/.test(l);
-  const codeLine = content.find((l) => /(?:^|\s|[:：])کد\s*[,،:.]?\s*[\d۰-۹٠-٩]{1,5}/.test(l) && !priceLines.has(l));
+  const CODE = /(?:^|\s|[:：])کد\s*[,،:.]?\s*[\d۰-۹٠-٩]{1,5}/;
+  const named = (l) => !isFact(l) && tidy(l).replace(/[\d\s]/g, '').length >= 3;
   const pool = content.filter((l) => !priceLines.has(l));
-  const first = codeLine || pool.find((l) => !isFact(l) && tidy(l).replace(/[\d\s]/g, '').length >= 3) || pool[0];
-  if (!first) return none('no_title');
+  const mine = pool.filter(own);
+  const shared = pool.find((l) => !own(l) && named(l) && !CODE.test(l));
+  let first = mine.find((l) => CODE.test(l)) || mine.find(named) || mine[0];
+  // a note ("ناموجود") under a bare name, with no price, only announces the stock of an earlier post
+  if (notes.length && mine.length <= 1 && price == null) return none('availability_note');
+  // nothing of its own to be called by: a priced photo post takes the name all the posts share
+  if (!first && price != null) first = shared;
+  if (!first) return none(mine.length || pool.length ? 'no_title' : 'empty');
   let title = tidy(first).replace(/^(?:مدل|جدید|کالکشن[^\s]*)\s*[:：]?\s*/g, '').trim();
   const code = toLatin(title).match(/کد\s*[,،:.]?\s*(\d{1,5})/);
   if (code) {
     const rest = tidy(title.replace(/.*?کد\s*[,،:.]?\s*[\d۰-۹٠-٩]{1,5}/, '')).replace(/^[\s:،.\-–—]+/, '').replace(/[\s:،.\-–—]+$/, '').trim();
     title = rest ? `${rest} — کد ${toPersian(code[1])}` : `مدل کد ${toPersian(code[1])}`;
   }
+  // a single word of its own ("گلدوزی") is a variant of the shared name, not a name
+  if (!code && own(first) && shared && !/\s/.test(title)) title = `${tidy(shared)} ${title}`;
   title = toPersian(title.replace(/\s+/g, ' ')).slice(0, 90).trim();
   if (title.length < 3) return none('no_title');
 
   const properties = [];
   const rest = [];
   for (const line of content) {
-    if (line === first || priceLines.has(line)) continue;
+    if (line === first || priceLines.has(line) || (!own(line) && !isFact(line))) continue;
     const m = isFact(line) ? tidy(line).match(/^([^:：]{1,24})[:：]\s*(.{1,140})$/) : null;
     if (m && properties.length < 10 && !properties.some((p) => p.name === m[1].trim())) properties.push({ name: m[1].trim(), value: toPersian(m[2].trim()) });
     else rest.push(tidy(line));
   }
-  if (code && !properties.some((p) => p.name === 'کد')) properties.push({ name: 'کد', value: toPersian(code[1]) });
+  const codeValue = code?.[1] || toLatin(content.find((l) => CODE.test(l)) || '').match(/کد\s*[,،:.]?\s*(\d{1,5}(?:[\/-]\d{1,3})?)/)?.[1];
+  if (codeValue && !properties.some((p) => p.name === 'کد')) properties.push({ name: 'کد', value: toPersian(codeValue) });
   const description = toPersian(rest.filter(Boolean).join('\n')).slice(0, 1500);
 
   const words = title.split(/\s+/).filter((w) => w.length >= 3 && !/^[\d۰-۹—]+$/.test(w)).slice(0, 3);
